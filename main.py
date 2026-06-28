@@ -19,6 +19,7 @@ from parsing import (
     parse_page_with_llm_with_raw,
 )
 from pdf_text import ocr_pdf_to_text
+from risk_rules import run_risk_checks
 
 
 def parse_args() -> argparse.Namespace:
@@ -50,20 +51,46 @@ def parse_args() -> argparse.Namespace:
         "--debug-dir",
         help="If set, write per-page LLM raw JSON and normalized records JSON into this folder.",
     )
+    parser.add_argument(
+        "--no-risk",
+        action="store_true",
+        help="Skip the fraud/policy risk checks (duplicates, anomalies, policy caps).",
+    )
     return parser.parse_args()
 
 
 def record_to_dict(r: ExpenseRecord) -> Dict[str, Any]:
     return {
         "no": r.no,
-        "date": r.date.strftime("%m/%d/%y"),
+        "date": r.date.strftime("%m/%d/%y") if r.date_known else None,
         "broad_category": r.broad_category,
         "type_of_reimbursement": r.type_of_reimbursement,
         "amount": float(r.amount),
         "location": r.location,
         "item_purpose": r.item_purpose,
         "page_index": r.page_index,
+        "confidence": r.confidence,
+        "needs_review": r.needs_review,
+        "review_reasons": r.review_reasons,
+        "risk_flags": r.risk_flags,
     }
+
+
+def print_review_report(records: List[ExpenseRecord], risk_summary: Dict[str, Any] | None) -> None:
+    needs_review = [r for r in records if r.needs_review]
+    print("\n=== Review report ===")
+    print(f"Total records:      {len(records)}")
+    print(f"Needs human review: {len(needs_review)}")
+    if risk_summary:
+        print(f"Risk-flagged:       {risk_summary['flagged_records']}")
+        if risk_summary["flag_counts"]:
+            flags = ", ".join(f"{k}={v}" for k, v in risk_summary["flag_counts"].items())
+            print(f"Risk flag breakdown: {flags}")
+    for r in needs_review[:20]:
+        reasons = ", ".join(r.review_reasons + r.risk_flags) or "low_confidence"
+        print(f"  #{r.no} ${float(r.amount):.2f} [{r.type_of_reimbursement}] conf={r.confidence} -> {reasons}")
+    if len(needs_review) > 20:
+        print(f"  ... and {len(needs_review) - 20} more (see review_queue sheet)")
 
 
 def write_debug(debug_dir: Path, page_idx: int, raw: Any, records: List[ExpenseRecord]) -> None:
@@ -158,8 +185,13 @@ def main() -> None:
         current_no += len(page_records)
         out_path = Path(args.output) if args.output else pdf_path.with_name(f"expense_summary_{ts}.xlsx")
 
+    risk_summary = None
+    if not args.no_risk:
+        risk_summary = run_risk_checks(all_records).as_dict()
+
     export_to_excel(all_records, str(out_path))
     print(f"Exported {len(all_records)} records to {out_path}")
+    print_review_report(all_records, risk_summary)
 
 
 if __name__ == "__main__":

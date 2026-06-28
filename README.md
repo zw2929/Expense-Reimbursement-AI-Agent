@@ -16,8 +16,29 @@ ships with both a command-line tool and a Streamlit web app.
 - 🤖 **Multi-provider** — GPT, Gemini, DeepSeek, Qwen; text and vision providers can differ
 - 🏷️ **Auto-categorization** — each item mapped to broad categories and reimbursement types
 - 🌐 **Auto-translation** — non-English purposes are translated to English
-- 📊 **Excel output** — `summary` (totals per type) + `details` (line items)
+- 📊 **Excel output** — `summary`, `details`, `review_queue`, and `risk_flags` sheets
 - 🖥️ **Two interfaces** — CLI (`main.py`) and web UI (`web_app.py`)
+
+### Governance / trust & safety features
+
+- 🔁 **Self-correcting extraction loop** — after the first pass the agent reflects
+  on its own output and retries once with a corrective hint when the result looks
+  empty or broken (a small perceive → decide → act → reflect loop).
+- 🧮 **Confidence + human-review routing** — every record carries a confidence
+  score; low-confidence, invalid, or unparseable items are routed to a
+  `review_queue` **instead of being silently defaulted or dropped**.
+- 🚩 **Fraud / policy risk engine** ([`risk_rules.py`](risk_rules.py)) — deterministic,
+  auditable checks for duplicate receipts, statistical amount anomalies,
+  per-category policy caps, and weekend meals. The risk taxonomy is configurable.
+- 📏 **Evaluation harness** ([`eval/`](eval/)) — scores extraction against a golden
+  set: item precision/recall, per-field accuracy, and how well the review queue
+  catches genuinely-wrong predictions. Runnable with zero setup via `--demo`.
+
+> **Design note:** the original pipeline silently coerced invalid categories to a
+> default, dropped records whose amount failed to parse, and substituted today's
+> date when a date was missing. In a risk/review setting a *silently wrong* record
+> is more dangerous than an obviously missing one, so these now surface as
+> review reasons and lower confidence rather than being hidden.
 
 ## Requirements
 
@@ -73,6 +94,18 @@ the resulting Excel.
 
 There's also a `Makefile` with shortcuts: `make install`, `make run-folder FOLDER=...`, `make run-web`.
 
+The CLI prints a review report after each run (records needing review + a risk
+flag breakdown). Pass `--no-risk` to skip the fraud/policy checks.
+
+### Evaluation
+
+```bash
+python eval/run_eval.py --demo                 # runs on bundled demo data, no API key
+python eval/run_eval.py --demo --min-accuracy 0.7   # CI gate
+```
+
+See [`eval/README.md`](eval/README.md) for scoring your own model against a golden set.
+
 ## Configuration
 
 All settings are read from environment variables (see `.env.example`).
@@ -87,10 +120,12 @@ e.g. `OPENAI_MODEL`, `OPENAI_BASE_URL`, `OPENAI_TEMPERATURE`.
 | `web_app.py` | Streamlit web UI |
 | `config.py` | Provider/model configuration from env |
 | `llm_client.py` | HTTP clients for each LLM provider (text + vision) |
-| `parsing.py` | Prompts, categories, and LLM-output → records |
+| `parsing.py` | Prompts, categories, validation/confidence routing, self-correcting retry loop |
+| `risk_rules.py` | Fraud / policy risk engine (duplicates, anomalies, caps) |
 | `ingestion.py` | Discover receipt files; PDF → image helpers |
 | `pdf_text.py` | OCR / text extraction for PDFs |
-| `export_excel.py` | Build the Excel report |
+| `export_excel.py` | Build the Excel report (summary/details/review/risk) |
+| `eval/` | Evaluation harness + golden-set examples |
 
 ## Notes
 

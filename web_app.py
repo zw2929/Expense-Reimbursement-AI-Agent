@@ -10,7 +10,7 @@ import pandas as pd
 import streamlit as st
 
 from config import LLMProvider, load_llm_config
-from export_excel import export_to_excel  # reused for schema, not for I/O
+from export_excel import records_to_detail_df, records_to_summary_df
 from ingestion import list_receipt_files
 from llm_client import LLMClient
 from parsing import (
@@ -19,59 +19,26 @@ from parsing import (
     parse_page_with_llm_with_raw,
 )
 from pdf_text import ocr_pdf_to_text
+from risk_rules import run_risk_checks
 
 
 def records_to_dataframes(records: List[ExpenseRecord]) -> Tuple[pd.DataFrame, pd.DataFrame]:
     """Return (summary_df, details_df) like the Excel sheets."""
-    from collections import defaultdict
-    from decimal import Decimal
-
-    details_rows: List[Dict[str, Any]] = []
-    for r in records:
-        details_rows.append(
-            {
-                "No.": r.no,
-                "Date": r.date.strftime("%m/%d/%y"),
-                "Broad Categories of Reimbursement": r.broad_category,
-                "Type of Reimbursement": r.type_of_reimbursement,
-                "Amount": float(r.amount),
-                "Location": r.location,
-                "Item/purpose": r.item_purpose,
-            }
-        )
-    df_details = pd.DataFrame(details_rows)
-
-    summary_map: Dict[str, Decimal] = defaultdict(lambda: Decimal("0"))
-    for r in records:
-        summary_map[r.type_of_reimbursement] += r.amount
-
-    summary_rows: List[Dict[str, Any]] = []
-    grand_total = Decimal("0")
-    for t, amt in summary_map.items():
-        summary_rows.append(
-            {
-                "Type of Reimbursement": t,
-                "Sum of Amount": float(amt),
-            }
-        )
-        grand_total += amt
-    summary_rows.append(
-        {
-            "Type of Reimbursement": "Grand Total",
-            "Sum of Amount": float(grand_total),
-        }
-    )
-    df_summary = pd.DataFrame(summary_rows)
-    return df_summary, df_details
+    return records_to_summary_df(records), records_to_detail_df(records)
 
 
 def build_excel_bytes(records: List[ExpenseRecord]) -> bytes:
-    """Create an in-memory Excel file from records."""
-    df_summary, df_details = records_to_dataframes(records)
+    """Create an in-memory Excel file from records (summary + details + review + risk)."""
+    df_summary = records_to_summary_df(records)
+    df_details = records_to_detail_df(records)
+    df_review = records_to_detail_df([r for r in records if r.needs_review])
+    df_risk = records_to_detail_df([r for r in records if r.risk_flags])
     buf = BytesIO()
     with pd.ExcelWriter(buf, engine="openpyxl") as writer:
         df_summary.to_excel(writer, index=False, sheet_name="summary")
         df_details.to_excel(writer, index=False, sheet_name="details")
+        df_review.to_excel(writer, index=False, sheet_name="review_queue")
+        df_risk.to_excel(writer, index=False, sheet_name="risk_flags")
     buf.seek(0)
     return buf.read()
 
@@ -82,7 +49,7 @@ def process_folder(
     progress_cb=None,
     text_api_key_override: str | None = None,
     vision_api_key_override: str | None = None,
-) -> Tuple[List[ExpenseRecord], pd.DataFrame, pd.DataFrame]:
+) -> Tuple[List[ExpenseRecord], pd.DataFrame, pd.DataFrame, Dict[str, Any]]:
     """Run full pipeline on a folder; PDFs via OCR+text LLM, images via chosen vision LLM."""
     cfg_text = load_llm_config(provider, api_key_override=text_api_key_override)
     client_text = LLMClient(cfg_text)
@@ -118,8 +85,9 @@ def process_folder(
         if progress_cb and total_items:
             progress_cb(done, total_items, f"Processed image: {img_path.name}")
 
+    risk_summary = run_risk_checks(all_records).as_dict()
     df_summary, df_details = records_to_dataframes(all_records)
-    return all_records, df_summary, df_details
+    return all_records, df_summary, df_details, risk_summary
 
 
 def extract_zip_to_temp(uploaded_zip) -> Path:
@@ -204,7 +172,7 @@ def main() -> None:
             return k or None
 
         try:
-            records, df_summary, df_details = process_folder(
+            records, df_summary, df_details, risk_summary = process_folder(
                 folder,
                 provider,
                 progress_cb=progress_cb,
@@ -224,8 +192,30 @@ def main() -> None:
 
         excel_bytes = build_excel_bytes(records)
 
+        review_records = [r for r in records if r.needs_review]
+        risk_records = [r for r in records if r.risk_flags]
+
+        c1, c2, c3 = st.columns(3)
+        c1.metric("Records", len(records))
+        c2.metric("Needs review", len(review_records))
+        c3.metric("Risk-flagged", len(risk_records))
+
         st.subheader("Summary")
         st.dataframe(df_summary, use_container_width=True)
+
+        if review_records:
+            st.subheader(f"⚠️ Human review queue ({len(review_records)})")
+            st.caption(
+                "Low-confidence or invalid extractions are routed here instead of "
+                "being silently accepted."
+            )
+            st.dataframe(records_to_detail_df(review_records), use_container_width=True)
+
+        if risk_records:
+            st.subheader(f"🚩 Risk flags ({len(risk_records)})")
+            if risk_summary.get("flag_counts"):
+                st.write({k: v for k, v in risk_summary["flag_counts"].items()})
+            st.dataframe(records_to_detail_df(risk_records), use_container_width=True)
 
         st.subheader("Details")
         st.dataframe(df_details, use_container_width=True)

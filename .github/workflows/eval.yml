@@ -1,0 +1,19 @@
+name: eval
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  eval:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      # The eval harness uses only the standard library, so no install step is
+      # needed. It gates on a minimum overall field accuracy.
+      - name: Run extraction eval on demo data
+        run: python eval/run_eval.py --demo --min-accuracy 0.7

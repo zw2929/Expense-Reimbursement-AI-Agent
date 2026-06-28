@@ -1,0 +1,14 @@
+{
+  "receipt_001.pdf": [
+    {"date": "10/08/25", "amount": 343.97, "broad_category": "Train,flight,boat", "type_of_reimbursement": "Train,flight,boat", "location": "San Diego, CA", "item_purpose": "Flight SAN-DFW"},
+    {"date": "10/08/25", "amount": 28.50, "broad_category": "Traffice expenses on business trips", "type_of_reimbursement": "Gas,uber,subway", "location": "San Diego, CA", "item_purpose": "Uber to airport"}
+  ],
+  "receipt_002.pdf": [
+    {"date": "10/09/25", "amount": 220.00, "broad_category": "Accommodation", "type_of_reimbursement": "Hotel", "location": "Dallas, TX", "item_purpose": "Hotel night 1"},
+    {"date": "10/10/25", "amount": 55.00, "broad_category": "Business entertainment and business meals", "type_of_reimbursement": "Business entertainment and business meals", "location": "Dallas, TX", "item_purpose": "Client dinner"}
+  ],
+  "receipt_003.pdf": [
+    {"date": "10/11/25", "amount": 75.40, "broad_category": "Rental car expenses", "type_of_reimbursement": "Car Rental", "location": "Austin, TX", "item_purpose": "Car rental 1 day"},
+    {"date": "10/11/25", "amount": 18.00, "broad_category": "Traffice expenses on business trips", "type_of_reimbursement": "Gas,uber,subway", "location": "Austin, TX", "item_purpose": "Parking"}
+  ]
+}
